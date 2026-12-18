@@ -149,7 +149,7 @@ Deno.test({ name: 'devices bridge', sanitizeResources: false, sanitizeOps: false
       const calls = broker.published.filter((message) => message.topic === 'hall-plug/rpc').map((message) => JSON.parse(message.payload));
       assertEquals(calls.find((call) => call.method === 'Switch.Set')?.params, { id: 0, on: false });
       await testCommands(bo).shouldFailWith('echo on > /dev/hall-sensor/relay', 'denied');
-      await anna.execString('share-set -m u:bo:rx /dev/hall-sensor && share-set -m u:bo:rwx /dev/hall-sensor/relay');
+      await anna.execString('access-set -m u:bo:rx /dev/hall-sensor && access-set -m u:bo:rwx /dev/hall-sensor/relay');
       await bo.execString('echo on > /dev/hall-sensor/relay');
       assertEquals(broker.published.filter((message) => message.topic === 'hall-sensor/switch/relay/command').at(-1)?.payload, 'ON');
       // A toggle goes against what the relay last reported, which is still on.

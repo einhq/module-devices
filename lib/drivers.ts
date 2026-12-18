@@ -9,6 +9,11 @@
  * that comes sooner than the endpoint's `minInterval`. Nodes are written when a device or an entity
  * is announced or changes, never per reading.
  *
+ * A control of lines (`EntityUpdate.lines`), what a screen is to show, keeps only its latest entry
+ * (`LINES_RETENTION`), and its last write (`requested`) only while the device shows something, or
+ * for `LINES_REQUEST_MS` after it was written: the paths it was given name media that may since be
+ * made private, which a year's history would go on naming to whoever reads the device.
+ *
  * Changes are applied one at a time, in the order they came.
  */
 
@@ -20,7 +25,7 @@ import type { DeviceChange, DeviceUpdate, EntityUpdate } from './sources/mod.ts'
 type WriterOptions = {
   cmd: Command;
   devices: ModuleDevices;
-  /** A new endpoint's history: `365 day`, `forever`. */
+  /** A new endpoint's history: `365 day`, `forever`; a control of lines keeps its latest entry alone. */
   retention: string;
   /** A new endpoint's shortest time between two published numbers, in seconds. */
   minInterval: number;
@@ -83,6 +88,12 @@ const rankOf = (name: string): number => ({ plug: 3, light: 3, sensor: 2, button
 /** A value written to a control, as a source's command takes it. */
 export const commandValue = (value: DeviceValue): string => value === true ? 'on' : value === false ? 'off' : value === null ? '' : String(value);
 
+/** The retention of a control of lines: its latest entry alone. */
+export const LINES_RETENTION = '1 entries';
+
+/** How long a control of lines keeps its last write while the device shows nothing, in ms: time to start showing it. */
+const LINES_REQUEST_MS = 60_000;
+
 const defined = <T extends Record<string, unknown>>(record: T): T => Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)) as T;
 
 /** Whether `patch` would change any of `attrs`. */
@@ -94,6 +105,8 @@ export class DeviceWriter {
   private readonly devices = new Map<string, string>();
   /** The endpoints it made or found, by `<device>/<entity>`, with their type. */
   private readonly endpoints = new Map<string, EndpointType>();
+  /** The controls of lines, by `<device>/<entity>`. */
+  private readonly lines = new Set<string>();
   /** Devices another driver has, said once each. */
   private readonly refused = new Set<string>();
   private chain: Promise<void> = Promise.resolve();
@@ -114,6 +127,7 @@ export class DeviceWriter {
     this.chain = this.chain.then(() => {
       this.devices.delete(device);
       for (const key of [...this.endpoints.keys()]) if (key.startsWith(`${device}/`)) this.endpoints.delete(key);
+      for (const key of [...this.lines.keys()]) if (key.startsWith(`${device}/`)) this.lines.delete(key);
     });
     return this.chain;
   }
@@ -143,6 +157,7 @@ export class DeviceWriter {
       case 'state':
         if (this.endpoints.has(`${change.device}/${change.entity}`)) {
           await devices.append(this.access, change.device, change.entity, change.value, { retained: change.retained });
+          await this.shown(change.device, change.entity, change.value);
         }
         return;
       case 'event':
@@ -158,6 +173,16 @@ export class DeviceWriter {
         this.endpoints.delete(`${change.device}/${change.entity}`);
         return;
       }
+    }
+  }
+
+  /** A control of lines whose device shows nothing loses a last write older than `LINES_REQUEST_MS`. */
+  private async shown(device: string, entity: string, value: DeviceValue): Promise<void> {
+    if (!this.lines.has(`${device}/${entity}`) || (value !== null && value !== '')) return;
+    const path = `${devicePath(device)}/${entity}`;
+    const requested = (await this.attrsOf<EndpointAttrs>(path))?.requested;
+    if (requested && !(Date.now() - Date.parse(requested.at) < LINES_REQUEST_MS)) {
+      await this.options.cmd.sys.vfs.update(this.access, path, { attrs: { requested: null } });
     }
   }
 
@@ -202,10 +227,11 @@ export class DeviceWriter {
       supported: update.supported ? (was?.supported === false ? true : undefined) : false,
       retired: was?.retired ? false : undefined,
       minInterval: was || events ? undefined : this.options.minInterval,
-      retention: was ? undefined : this.options.retention,
+      retention: update.lines ? LINES_RETENTION : was ? undefined : this.options.retention,
     });
     await this.options.devices.ensureEndpoint(this.access, update.device, update.entity, type, attrs);
     this.endpoints.set(`${update.device}/${update.entity}`, type);
+    if (update.lines) this.lines.add(`${update.device}/${update.entity}`);
 
     // A class the device has is replaced only by one that says more.
     const deviceClass = classOf(update);
