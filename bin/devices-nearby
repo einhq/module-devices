@@ -7,12 +7,14 @@
  *   devices-nearby renew <id>
  *   devices-nearby stop <id>
  *
- * `start` makes the file for the screen to fetch as the caller, in the form a Cast device is given
- * it (`show`): a recording as its playback copy or as it is, a video that is H.264 within 1080p as
- * it is, any other as H.264 HLS the media service makes while it is read, a picture as its largest
- * rendition or as it is; a recording's or video's transcript goes with it. It answers a path on
- * EiN's own address that is read without signing in, kept while `renew` is run within five minutes
- * of the last time, and let go of on `stop`. The devices-bridge service makes and keeps them.
+ * `start` makes the file for the screen to fetch as the caller with every private group off, in the
+ * form a Cast device is given it (`show`): a recording as its playback copy or as it is, a video
+ * that is H.264 within 1080p as it is, any other as H.264 HLS the media service makes while it is
+ * read, a picture as its largest rendition or as it is; a recording's or video's transcript goes
+ * with it. Private media, which the caller reads only through a private group that is on, is
+ * refused. It answers a path on EiN's own address that is read without signing in, kept while
+ * `renew` is run within five minutes of the last time by a caller who, with every private group
+ * off, still reads the file, and let go of on `stop`. The devices-bridge service makes and keeps them.
  */
 
 import { type CmdReturn, collectUnknownFlags, type Command, parseArgs, reportUnknownFlags } from '@ein/client';
@@ -44,7 +46,7 @@ const devicesNearby = async (cmd: Command): CmdReturn => {
       return await fail(error instanceof Error ? error.message : String(error));
     }
   }
-  const done = sub === 'renew' ? nearby.renew(arg, cmd.access) : nearby.stop(arg, cmd.access);
+  const done = sub === 'renew' ? await nearby.renew(arg, cmd.access) : nearby.stop(arg, cmd.access);
   if (!done) return await fail(`${arg}: none of yours, or it has run out`);
   if (cmd.json) await cmd.writeJSON({ ok: true });
   return 0;

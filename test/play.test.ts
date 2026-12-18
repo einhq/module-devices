@@ -12,7 +12,9 @@
  * page, streamed live as the writer sees it, and stopped with the list. While the media service is
  * not there, only what the device plays as it is, and a page refused. A screen near the browser is
  * given a recording or video as a file or HLS of known length, on a path of EiN's own address, kept
- * while it is renewed and let go of when it is not.
+ * while it is renewed and let go of when it is not. Private media, read only through a private
+ * group the writer has on, is refused for a device and a screen near the browser alike; the rest
+ * is made with the writer's private groups off, and let go of once it is made private.
  */
 
 import { assert, assertEquals, assertMatch, assertRejects, assertStringIncludes } from '@std/assert';
@@ -476,14 +478,14 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
         const nearby = new NearbyFiles(player, 200);
         const held = await nearby.start('/films/boat.mp4', ADMIN_ACCESS);
         assertEquals([held.type, held.title], ['video/mp4', 'boat.mp4']);
-        assertEquals(nearby.renew(held.id, GUEST_ACCESS), false);
+        assertEquals(await nearby.renew(held.id, GUEST_ACCESS), false);
         assertEquals(nearby.stop(held.id, GUEST_ACCESS), false);
         await new Promise((resolve) => setTimeout(resolve, 120));
-        assertEquals(nearby.renew(held.id, ADMIN_ACCESS), true);
+        assertEquals(await nearby.renew(held.id, ADMIN_ACCESS), true);
         await new Promise((resolve) => setTimeout(resolve, 120));
         assertEquals(await read(`${baseUrl}${held.url}`), [200, 'boat.mp4']);
         await new Promise((resolve) => setTimeout(resolve, 200));
-        assertEquals(nearby.renew(held.id, ADMIN_ACCESS), false);
+        assertEquals(await nearby.renew(held.id, ADMIN_ACCESS), false);
         assertEquals((await read(`${baseUrl}${held.url}`))[0], 403);
         const again = await nearby.start('/films/sea.mov', ADMIN_ACCESS);
         assertEquals(nearby.stop(again.id, ADMIN_ACCESS), true);
@@ -491,6 +493,119 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
         nearby.close();
       },
     );
+  } finally {
+    await harness.stop();
+  }
+});
+
+Deno.test({ name: 'private media is never given to a device', sanitizeResources: false, sanitizeOps: false }, async (t) => {
+  const { baseUrl, devices, vfs } = await harness.start();
+  const [ANNA, FAMILY, HIDDEN] = [4000, 7500, 7501];
+  /** Anna, whose private group `hidden` is off, as at sign-in, and on, as `group-use` turns it. */
+  const off = { uid: ANNA, gid: ANNA, gids: [ANNA, FAMILY], privateGids: [HIDDEN] };
+  const on = { ...off, gids: [...off.gids, HIDDEN] };
+  const file = async (dir: string, name: string, attrs: Record<string, unknown>, props: { gid: number; mode: number }) => {
+    await vfs.create(ADMIN_ACCESS, 'file', dir, name, { attrs: { name, ...attrs }, props: { uid: ANNA, ...props } });
+    const handle = await vfs.open(ADMIN_ACCESS, `${dir}/${name}`, { mode: 'w' });
+    await handle.write(new TextEncoder().encode(name));
+    await handle.close();
+  };
+  const shared = { gid: FAMILY, mode: 0o660 };
+  const hidden = { gid: HIDDEN, mode: 0o070 };
+  await vfs.create(ADMIN_ACCESS, 'dir', '/', 'trip', {});
+  await file('/trip', 'beach.jpg', { mimetype: 'image/jpeg' }, shared);
+  await file('/trip', 'secret.jpg', { mimetype: 'image/jpeg' }, hidden);
+  await file('/trip', 'boat.mp4', { mimetype: 'video/mp4', codec: 'h264', width: 1920, height: 1080, duration: 10 }, shared);
+  await file('/trip', 'sea.mov', { mimetype: 'video/quicktime', codec: 'hevc', width: 1920, height: 1080, duration: 10 }, shared);
+  const makePrivate = (path: string) => vfs.update(ADMIN_ACCESS, path, { props: hidden });
+
+  /** The access each page was streamed with. */
+  const pages: { gids: number[]; showAs?: number }[] = [];
+  const player = new MediaPlayer({
+    vfs,
+    devices,
+    address: () => baseUrl,
+    mediaService: () => Promise.resolve({ video: true, pages: true }),
+    streamVideo: (path, request) =>
+      Promise.resolve(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(`${path} ${request.start ?? 0}`));
+            controller.close();
+          },
+        }),
+      ),
+    streamPage: async (_route, access) => {
+      pages.push({ gids: access.gids, ...(access.showAs !== undefined ? { showAs: access.showAs } : {}) });
+      const path = `/tmp/private-page-${pages.length}`;
+      const props = { uid: access.uid, gid: access.gid, mode: 0o600 };
+      await vfs.create(ADMIN_ACCESS, 'stream', '/tmp', `private-page-${pages.length}.mp4`, { props, attrs: { mimetype: 'video/mp4' } });
+      return { path, stop: () => Promise.resolve() };
+    },
+  });
+  const cast = new FakeWay('cast', true, ['application/x-mpegurl', 'video/mp4', 'image/jpeg']);
+  const read = async (url: string) => {
+    const res = await fetch(url);
+    return [res.status, await res.text()];
+  };
+
+  try {
+    await t.step('a line its writer reads only through a private group that is on is refused, the whole list with it', async () => {
+      await assertRejects(
+        () => player.play('tv', [cast], '/trip/beach.jpg\n/trip/secret.jpg', on),
+        Error,
+        '/trip/secret.jpg: private media is not played or shown on a device',
+      );
+      // With the group off it is not there at all.
+      await assertRejects(() => player.play('tv', [cast], '/trip/secret.jpg', off), Error, 'no such file');
+      assertEquals(cast.loads.length, 0);
+      await assertRejects(() => player.nearby('/trip/secret.jpg', on), Error, 'private media is not played or shown on a device');
+    });
+
+    await t.step('the rest goes as it does with the group off, and a page is streamed with it off', async () => {
+      await player.play('tv', [cast], '/trip/beach.jpg\n/albums/Summer?slideshow=screen', on);
+      const [beach] = cast.loads[0].items;
+      assertEquals(await read(beach.url), [200, 'beach.jpg']);
+      assertEquals(pages, [{ gids: [ANNA, FAMILY] }]);
+      player.forget('tv');
+    });
+
+    await t.step('a writer showing things as a group gives only what the group may see, and a page streamed as it', async () => {
+      await file('/trip', 'mine.jpg', { mimetype: 'image/jpeg' }, { gid: ANNA, mode: 0o600 });
+      const family = { ...off, showAs: FAMILY };
+      await assertRejects(() => player.play('tv', [cast], '/trip/mine.jpg', family), Error, 'no such file');
+      await assertRejects(() => player.nearby('/trip/mine.jpg', family), Error, 'no such file');
+      await player.play('tv', [cast], '/trip/beach.jpg\n/albums/Summer?slideshow=screen', family);
+      const [beach, page] = cast.loads.at(-1)!.items;
+      assertEquals(await read(beach.url), [200, 'beach.jpg']);
+      // The page's stream is anna's own, which the device is given though the family could not read it.
+      assert(page.url.includes('/tmp/private-page-'));
+      assertEquals(pages.at(-1), { gids: [ANNA, FAMILY], showAs: FAMILY });
+      player.forget('tv');
+    });
+
+    await t.step('a video made private while it plays is let go at the next poll', async () => {
+      await player.play('tv', [cast], '/trip/sea.mov', on);
+      const [sea] = cast.loads.at(-1)!.items;
+      assertEquals(sea.contentType, 'application/x-mpegurl');
+      await player.polled('tv', cast, { player: 'playing', playing: null, url: sea.url, seconds: 1 }, Date.now());
+      assertEquals(await read(sea.url.replace('index.m3u8', '0.ts')), [200, '/trip/sea.mov 0']);
+      await makePrivate('/trip/sea.mov');
+      await player.polled('tv', cast, { player: 'playing', playing: null, url: sea.url, seconds: 2 }, Date.now());
+      assertEquals(player.showing('tv'), undefined);
+      assertEquals((await read(sea.url.replace('index.m3u8', '1.ts')))[0], 404);
+    });
+
+    await t.step('a file for a screen near the browser is let go of at the renewal after it is made private', async () => {
+      const nearby = new NearbyFiles(player);
+      const held = await nearby.start('/trip/boat.mp4', on);
+      assertEquals(await read(`${baseUrl}${held.url}`), [200, 'boat.mp4']);
+      assertEquals(await nearby.renew(held.id, on), true);
+      await makePrivate('/trip/boat.mp4');
+      assertEquals(await nearby.renew(held.id, on), false);
+      assertEquals((await read(`${baseUrl}${held.url}`))[0], 403);
+      nearby.close();
+    });
   } finally {
     await harness.stop();
   }

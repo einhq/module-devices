@@ -22,8 +22,12 @@
  *   stopped, so it is the last line.
  *
  * The device fetches each thing from EiN itself, at EiN's address on the network: a file with a
- * file ticket for that file alone, made with the writer's access; a stream at an unguessable
- * address of its own, which the writer may read too.
+ * file ticket for that file alone; a stream at an unguessable address of its own, which the writer
+ * may read too. Both are made as the writer with every private group off (`group-use`), since a
+ * device is seen and heard by whoever is near it: a line the writer reads only through a private
+ * group, private media, is refused, and a page shows what it shows with them off. A writer showing
+ * things as a group (`show-as`, a control written with `as=`) gives the device only what that
+ * group may see.
  *
  * A device is one, whatever it speaks, and is reached by one or more ways: Google Cast (`cast.ts`)
  * and a DLNA renderer (`dlna.ts`) on a TV that has both, or a browser showing EiN's display page
@@ -31,17 +35,18 @@
  * answers, each thing in the form that way plays, and the device is then asked and told over that
  * one while it plays it.
  *
- * At each poll, while the device plays the list, its tickets are renewed. A Cast device plays the
- * list itself; a renderer is given the next when the one it played ended (it stopped at its end,
- * or stays playing there with the position no longer moving), and asked again as it should end.
- * When a Cast device lets go of the list while it played (it went back to its idle
- * screen, as some do after a while), it is given again from where it was; let go of again within
- * `REGIVE_WINDOW_MS`, it is left. When the list is finished or stopped, or another app or sender
- * takes the device, its tickets are dropped and its streams stopped.
+ * At each poll, while the device plays the list, its tickets are renewed, as long as the writer,
+ * with every private group off, still reads what it plays; once not (made private, or gone), the
+ * list is let go. A Cast device plays the list itself; a renderer is given the next when the one it
+ * played ended (it stopped at its end, or stays playing there with the position no longer moving),
+ * and asked again as it should end. When a Cast device lets go of the list while it played (it went
+ * back to its idle screen, as some do after a while), it is given again from where it was; let go
+ * of again within `REGIVE_WINDOW_MS`, it is left. When the list is finished or stopped, or another
+ * app or sender takes the device, its tickets are dropped and its streams stopped.
  */
 
 import { audioFileName, imageFileName, videoFileName } from '@ein/api';
-import { type Access, type ModuleDevices, type NodeVFS, readRenditionTable } from '@ein/client';
+import { type Access, type ModuleDevices, type NodeVFS, privateGidsOn, readRenditionTable, withoutShowAs, withPrivateGroupsOff } from '@ein/client';
 import { HlsVideo } from './hls.ts';
 
 /** How the media service is asked to stream a video: its frame, and which part in which form. */
@@ -202,6 +207,7 @@ type Item = Media & { entry: Entry; form: Form; made: Made };
 type Given = {
   via: Way['kind'];
   items: Item[];
+  /** The writer's, with every private group off. */
   access: Access;
   settings: PlaySettings;
   /** When it was last given, so a status asked before is not taken as the device's answer to it. */
@@ -300,12 +306,17 @@ export class MediaPlayer {
     throw unreachable ?? new Error('there is no way to reach it');
   }
 
-  /** Plays or shows what the lines of `text` name on the device, as `access`, the writer's, in place of what it played. */
-  async play(device: string, ways: Way[], text: string, access: Access, settings: PlaySettings = DEFAULT_SETTINGS): Promise<{ message: string }> {
+  /**
+   * Plays or shows what the lines of `text` name on the device, in place of what it played, as
+   * `writer` with every private group off; a line naming private media is refused.
+   */
+  async play(device: string, ways: Way[], text: string, writer: Access, settings: PlaySettings = DEFAULT_SETTINGS): Promise<{ message: string }> {
     const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
     if (!lines.length) throw new Error('write the paths of what to play, one per line');
     const relative = lines.find((line) => !line.startsWith('/'));
     if (relative) throw new Error(`${relative}: write a path from /, as find /music prints it`);
+    await this.#refusePrivate(lines, writer);
+    const access = withPrivateGroupsOff(writer);
     let asked: Promise<MediaService> | undefined;
     const service = () => asked ??= this.host?.mediaService?.() ?? Promise.resolve({ video: true, pages: true });
     const entries = await this.#entries(lines, access, settings, service);
@@ -337,10 +348,13 @@ export class MediaPlayer {
    * stream whose length is unknown: a browser takes such a video's length to be what it has read of
    * it, and Chrome hands a screen nothing shorter than 15 s. A recording's or video's transcript, a
    * WebVTT file, goes with it as `captions`, for a screen that draws them. Each `url` is a path on
-   * EiN's own address, at whichever the browser reached EiN.
+   * EiN's own address, at whichever the browser reached EiN. Made as `writer` with every private
+   * group off, like what is written to a device: private media is refused.
    */
-  async nearby(path: string, access: Access): Promise<{ media: Media & { captions?: string }; made: Made }> {
+  async nearby(path: string, writer: Access): Promise<{ media: Media & { captions?: string }; made: Made }> {
     if (!path.startsWith('/')) throw new Error(`${path}: write a path from /`);
+    await this.#refusePrivate([path], writer);
+    const access = withPrivateGroupsOff(writer);
     let asked: Promise<MediaService> | undefined;
     const service = () => asked ??= this.host?.mediaService?.() ?? Promise.resolve({ video: true, pages: true });
     const [entry] = await this.#entries([path], access, DEFAULT_SETTINGS, service);
@@ -372,6 +386,21 @@ export class MediaPlayer {
     const node = await this.host!.vfs.get(access, file).catch(() => undefined);
     if (node?.type !== 'file' || !(node.attrs as FileAttrs).size) return undefined;
     return await this.#ticketed(file, access, '').catch(() => undefined);
+  }
+
+  /** Whether a device may still be given the node at `path` for `access`: it reads it with every private group off. */
+  async readable(path: string, access: Access): Promise<boolean> {
+    return await this.host!.vfs.get(withPrivateGroupsOff(access), path).then(() => true, () => false);
+  }
+
+  /** Throws naming the first of `lines` that `writer` reads only through a private group it has on. */
+  async #refusePrivate(lines: string[], writer: Access): Promise<void> {
+    if (!privateGidsOn(writer).length) return;
+    const vfs = this.host!.vfs;
+    for (const line of lines) {
+      const throughPrivate = !await this.readable(line, writer) && await vfs.get(writer, line).then(() => true, () => false);
+      if (throughPrivate) throw new Error(`${line}: private media is not played or shown on a device`);
+    }
   }
 
   /** The line, as it was written, of what the device plays of what EiN gave it; undefined when nothing. */
@@ -417,6 +446,11 @@ export class MediaPlayer {
       const stuck = !way.queues && status.player === 'playing' && given.player === 'playing' && given.index === index && given.seconds === seconds &&
         status.duration !== undefined && seconds >= status.duration - AT_END_S;
       if (stuck) return await this.#next(device, way, given, index);
+      const item = given.items[index];
+      if (!item.form.live && !await this.readable(item.entry.line, given.access)) {
+        this.log(`${device} let go: ${item.entry.line} is no longer given a device (made private, or gone)`);
+        return this.forget(device);
+      }
       this.#renew(given);
       if (index !== given.index) given.since = asked;
       Object.assign(given, { index, seconds, player: status.player });
@@ -638,7 +672,8 @@ export class MediaPlayer {
       make: async (access, address) => {
         const streamed = await stream(route, access);
         const stop = () => void streamed.stop().catch(() => {});
-        const made = await this.#ticketed(`${streamed.path}.${extension}`, access, address).catch((error) => {
+        // The stream's nodes are the account's, which reads them whatever group the page shows things as.
+        const made = await this.#ticketed(`${streamed.path}.${extension}`, withoutShowAs(access), address).catch((error) => {
           stop();
           throw error;
         });
