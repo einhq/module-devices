@@ -1,7 +1,7 @@
 /**
  * Recordings, videos and pictures a browser hands a screen near it, one EiN does not reach itself (a TV where
  * a phone that reaches EiN over the internet is): each in the form `MediaPlayer.nearby` makes, as
- * the caller with every private group off, kept while the browser renews it and the renewer, with
+ * the caller not seeing hidden nodes, kept while the browser renews it and the renewer, with
  * them off, still reads its file, and let go of `NEARBY_TTL_MS` after it last did, when it no longer
  * reads it, or when it is stopped. Kept in this process's memory, by the running bridge, which asks
  * the media service.
@@ -23,7 +23,7 @@ export class NearbyFiles {
 
   /**
    * The recording, video or picture at `path`, made for a screen near the browser to fetch as `access`
-   * with every private group off, with its transcript; private media is refused.
+   * not seeing hidden nodes, with its transcript; hidden media is refused.
    */
   async start(path: string, access: Access): Promise<NearbyFile> {
     const { media, made } = await this.player.nearby(path, access);
@@ -35,7 +35,7 @@ export class NearbyFiles {
 
   /**
    * Keep `id` another `NEARBY_TTL_MS`; false when it has run out or is not `access`'s, and, letting
-   * it go, when `access` with every private group off no longer reads its file (made private, or gone).
+   * it go, when `access` not seeing hidden nodes no longer reads its file (hidden, or gone).
    */
   async renew(id: string, access: Access): Promise<boolean> {
     const held = this.#own(id, access);

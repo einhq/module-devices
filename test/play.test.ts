@@ -18,7 +18,7 @@
  */
 
 import { assert, assertEquals, assertMatch, assertRejects, assertStringIncludes } from '@std/assert';
-import { isStreamWriter } from '@ein/client';
+import { isStreamWriter, MODE_HIDDEN } from '@ein/client';
 import { ADMIN_ACCESS, GUEST_ACCESS, SystemTestHarness } from '@ein/testing';
 import { NearbyFiles } from '../lib/network/nearby.ts';
 import { DEFAULT_SETTINGS, type Media, mediaAddress, MediaPlayer, type Status, Unreachable, type VideoStreamRequest, type Way, type WayCommand } from '../lib/network/play.ts';
@@ -498,12 +498,12 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
   }
 });
 
-Deno.test({ name: 'private media is never given to a device', sanitizeResources: false, sanitizeOps: false }, async (t) => {
+Deno.test({ name: 'hidden media is never given to a device', sanitizeResources: false, sanitizeOps: false }, async (t) => {
   const { baseUrl, devices, vfs } = await harness.start();
-  const [ANNA, FAMILY, HIDDEN] = [4000, 7500, 7501];
-  /** Anna, whose private group `hidden` is off, as at sign-in, and on, as `group-use` turns it. */
-  const off = { uid: ANNA, gid: ANNA, gids: [ANNA, FAMILY], privateGids: [HIDDEN] };
-  const on = { ...off, gids: [...off.gids, HIDDEN] };
+  const [ANNA, FAMILY] = [4000, 7500];
+  /** Anna, not seeing hidden nodes, as at sign-in, and seeing them, as `hidden on` makes her. */
+  const off = { uid: ANNA, gid: ANNA, gids: [ANNA, FAMILY] };
+  const on = { ...off, seesHidden: true };
   const file = async (dir: string, name: string, attrs: Record<string, unknown>, props: { gid: number; mode: number }) => {
     await vfs.create(ADMIN_ACCESS, 'file', dir, name, { attrs: { name, ...attrs }, props: { uid: ANNA, ...props } });
     const handle = await vfs.open(ADMIN_ACCESS, `${dir}/${name}`, { mode: 'w' });
@@ -511,13 +511,13 @@ Deno.test({ name: 'private media is never given to a device', sanitizeResources:
     await handle.close();
   };
   const shared = { gid: FAMILY, mode: 0o660 };
-  const hidden = { gid: HIDDEN, mode: 0o070 };
+  const hidden = { gid: ANNA, mode: 0o700 | MODE_HIDDEN };
   await vfs.create(ADMIN_ACCESS, 'dir', '/', 'trip', {});
   await file('/trip', 'beach.jpg', { mimetype: 'image/jpeg' }, shared);
   await file('/trip', 'secret.jpg', { mimetype: 'image/jpeg' }, hidden);
   await file('/trip', 'boat.mp4', { mimetype: 'video/mp4', codec: 'h264', width: 1920, height: 1080, duration: 10 }, shared);
   await file('/trip', 'sea.mov', { mimetype: 'video/quicktime', codec: 'hevc', width: 1920, height: 1080, duration: 10 }, shared);
-  const makePrivate = (path: string) => vfs.update(ADMIN_ACCESS, path, { props: hidden });
+  const makeHidden = (path: string) => vfs.update(ADMIN_ACCESS, path, { props: hidden });
 
   /** The access each page was streamed with. */
   const pages: { gids: number[]; showAs?: number }[] = [];
@@ -550,19 +550,19 @@ Deno.test({ name: 'private media is never given to a device', sanitizeResources:
   };
 
   try {
-    await t.step('a line its writer reads only through a private group that is on is refused, the whole list with it', async () => {
+    await t.step('a line its writer reads only because it sees hidden nodes is refused, the whole list with it', async () => {
       await assertRejects(
         () => player.play('tv', [cast], '/trip/beach.jpg\n/trip/secret.jpg', on),
         Error,
-        '/trip/secret.jpg: private media is not played or shown on a device',
+        '/trip/secret.jpg: hidden media is not played or shown on a device',
       );
-      // With the group off it is not there at all.
+      // Not seeing hidden nodes, it is not there at all.
       await assertRejects(() => player.play('tv', [cast], '/trip/secret.jpg', off), Error, 'no such file');
       assertEquals(cast.loads.length, 0);
-      await assertRejects(() => player.nearby('/trip/secret.jpg', on), Error, 'private media is not played or shown on a device');
+      await assertRejects(() => player.nearby('/trip/secret.jpg', on), Error, 'hidden media is not played or shown on a device');
     });
 
-    await t.step('the rest goes as it does with the group off, and a page is streamed with it off', async () => {
+    await t.step('the rest goes as it does with hidden nodes hidden, and a page is streamed so', async () => {
       await player.play('tv', [cast], '/trip/beach.jpg\n/albums/Summer?slideshow=screen', on);
       const [beach] = cast.loads[0].items;
       assertEquals(await read(beach.url), [200, 'beach.jpg']);
@@ -584,24 +584,24 @@ Deno.test({ name: 'private media is never given to a device', sanitizeResources:
       player.forget('tv');
     });
 
-    await t.step('a video made private while it plays is let go at the next poll', async () => {
+    await t.step('a video made hidden while it plays is let go at the next poll', async () => {
       await player.play('tv', [cast], '/trip/sea.mov', on);
       const [sea] = cast.loads.at(-1)!.items;
       assertEquals(sea.contentType, 'application/x-mpegurl');
       await player.polled('tv', cast, { player: 'playing', playing: null, url: sea.url, seconds: 1 }, Date.now());
       assertEquals(await read(sea.url.replace('index.m3u8', '0.ts')), [200, '/trip/sea.mov 0']);
-      await makePrivate('/trip/sea.mov');
+      await makeHidden('/trip/sea.mov');
       await player.polled('tv', cast, { player: 'playing', playing: null, url: sea.url, seconds: 2 }, Date.now());
       assertEquals(player.showing('tv'), undefined);
       assertEquals((await read(sea.url.replace('index.m3u8', '1.ts')))[0], 404);
     });
 
-    await t.step('a file for a screen near the browser is let go of at the renewal after it is made private', async () => {
+    await t.step('a file for a screen near the browser is let go of at the renewal after it is made hidden', async () => {
       const nearby = new NearbyFiles(player);
       const held = await nearby.start('/trip/boat.mp4', on);
       assertEquals(await read(`${baseUrl}${held.url}`), [200, 'boat.mp4']);
       assertEquals(await nearby.renew(held.id, on), true);
-      await makePrivate('/trip/boat.mp4');
+      await makeHidden('/trip/boat.mp4');
       assertEquals(await nearby.renew(held.id, on), false);
       assertEquals((await read(`${baseUrl}${held.url}`))[0], 403);
       nearby.close();

@@ -12,7 +12,7 @@
  * A control of lines (`EntityUpdate.lines`), what a screen is to show, keeps only its latest entry
  * (`LINES_RETENTION`), and its last write (`requested`) only while the device shows something, or
  * for `LINES_REQUEST_MS` after it was written: the paths it was given name media that may since be
- * made private, which a year's history would go on naming to whoever reads the device.
+ * made hidden, which a year's history would go on naming to whoever reads the device.
  *
  * Changes are applied one at a time, in the order they came.
  */
