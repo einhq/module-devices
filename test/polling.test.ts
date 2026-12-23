@@ -5,10 +5,10 @@
 
 import { assertEquals, assertStringIncludes } from '@std/assert';
 import type { DeviceInfo, DriverSummary, HealthCheck } from '@ein/api';
-import { createTestContext } from '@ein/testing';
+import { createTestContext, PATIENCE_MS } from '@ein/testing';
 import type { DevicesStatus } from '@devices/api';
 
-const until = async <T>(what: string, read: () => Promise<T>, check: (value: T) => boolean, timeoutMs = 10_000): Promise<T> => {
+const until = async <T>(what: string, read: () => Promise<T>, check: (value: T) => boolean, timeoutMs = PATIENCE_MS): Promise<T> => {
   const end = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < end) {

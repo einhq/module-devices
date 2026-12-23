@@ -15,6 +15,8 @@ import { createPolledDrivers, devicesGate } from '../lib/network/mod.ts';
 import type { PolledDevice } from '../lib/network/polled.ts';
 
 const harness = new SystemTestHarness({ boot: true, ssh: false });
+/** A member, who reads what everyone may. */
+const ANNA = { uid: 4000, gid: 4000, gids: [4000] };
 
 Deno.test({ name: 'a browser display', sanitizeResources: false, sanitizeOps: false }, async (t) => {
   const { baseUrl, devices, vfs } = await harness.start();
@@ -33,7 +35,7 @@ Deno.test({ name: 'a browser display', sanitizeResources: false, sanitizeOps: fa
     config: browser.config,
     input: ({ device, attrs, bytes }) => browser.input!({ ...display, name: device }, attrs.label ?? device, bytes),
   });
-  const show = (value: DeviceValue, endpoint = 'show') => browser.write!(display, endpoint, value, ADMIN_ACCESS);
+  const show = (value: DeviceValue, endpoint = 'show') => browser.write!(display, endpoint, value, ANNA);
 
   try {
     await admin.execString("device-create 'Living room' --driver browser --class screen");

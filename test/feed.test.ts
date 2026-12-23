@@ -10,6 +10,7 @@ import { assert, assertEquals } from '@std/assert';
 import type { StreamWriter } from '@ein/client';
 import { StreamFeed } from '../lib/cameras/feed.ts';
 import { fragment, joined, mp4Header } from './mp4-boxes.ts';
+import { PATIENCE_MS } from '@ein/testing';
 
 /** A TS packet of `pid`, its payload `fill`. */
 const packet = (pid: number, fill = 0xff): Uint8Array => {
@@ -66,7 +67,7 @@ const fakeWriter = () => {
 };
 
 const until = async (what: string, check: () => boolean): Promise<void> => {
-  for (const end = Date.now() + 5000; Date.now() < end;) {
+  for (const end = Date.now() + PATIENCE_MS; Date.now() < end;) {
     if (check()) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }

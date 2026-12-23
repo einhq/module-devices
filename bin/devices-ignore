@@ -5,7 +5,7 @@
  */
 
 import { type CmdReturn, collectUnknownFlags, type Command, parseArgs, reportUnknownFlags } from '@ein/client';
-import { assertDevicesMember, readIgnored, writeIgnored } from '@devices/network';
+import { assertDevicesMember, changeIgnored } from '@devices/network';
 
 const devicesIgnore = async (cmd: Command): CmdReturn => {
   const unknown: string[] = [];
@@ -18,12 +18,7 @@ const devicesIgnore = async (cmd: Command): CmdReturn => {
   }
   try {
     await assertDevicesMember(cmd);
-    const ignored = await readIgnored(cmd);
-    for (const id of ids) {
-      if (flags.undo) ignored.delete(id);
-      else ignored.add(id);
-    }
-    await writeIgnored(cmd, ignored);
+    await changeIgnored(cmd, ids, flags.undo);
   } catch (error) {
     await cmd.writeError(`devices-ignore: ${error instanceof Error ? error.message : error}\n`);
     return 1;

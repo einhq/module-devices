@@ -6,6 +6,7 @@ import { agoText, readingText, shq } from '@ein/ui/lib';
 import { execCommand, notify } from '@ein/ui/signals';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { deviceProblem } from './problem.ts';
 
 /** How long a press must be followed by another before a button that asks first forgets it. */
 const ARMED_MS = 4_000;
@@ -188,7 +189,7 @@ export default function ButtonCard() {
     return () => clearTimeout(timer);
   }, [pressedAt]);
 
-  if (!info.data) return info.error ? <Quiet icon='plug-x'>{info.error.message}</Quiet> : <Skeleton h='100%' radius='md' />;
+  if (!info.data) return info.error ? <Quiet icon='plug-x'>{deviceProblem(info.error)}</Quiet> : <Skeleton h='100%' radius='md' />;
   const endpoint = info.data.endpointList.find((each) => each.name === name);
   if (!endpoint) return <Quiet icon='plug-x'>{info.data.label} has no {name || 'control chosen'}.</Quiet>;
   const action = actionOf(endpoint, value);

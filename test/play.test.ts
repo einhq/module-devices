@@ -12,18 +12,20 @@
  * page, streamed live as the writer sees it, and stopped with the list. While the media service is
  * not there, only what the device plays as it is, and a page refused. A screen near the browser is
  * given a recording or video as a file or HLS of known length, on a path of EiN's own address, kept
- * while it is renewed and let go of when it is not. Private media, read only through a private
- * group the writer has on, is refused for a device and a screen near the browser alike; the rest
- * is made with the writer's private groups off, and let go of once it is made private.
+ * while it is renewed and let go of when it is not. Hidden media is refused for a
+ * device and a screen near the browser alike, also from a writer who sees hidden things; the rest
+ * is let go of once it is hidden.
  */
 
 import { assert, assertEquals, assertMatch, assertRejects, assertStringIncludes } from '@std/assert';
-import { isStreamWriter, MODE_HIDDEN } from '@ein/client';
+import { type Access, isStreamWriter, MODE_HIDDEN } from '@ein/client';
 import { ADMIN_ACCESS, GUEST_ACCESS, SystemTestHarness } from '@ein/testing';
 import { NearbyFiles } from '../lib/network/nearby.ts';
 import { DEFAULT_SETTINGS, type Media, mediaAddress, MediaPlayer, type Status, Unreachable, type VideoStreamRequest, type Way, type WayCommand } from '../lib/network/play.ts';
 
 const harness = new SystemTestHarness({ ssh: false });
+/** A member, who reads what everyone may. */
+const ANNA = { uid: 4000, gid: 4000, gids: [4000] };
 
 const write = async (vfs: Awaited<ReturnType<typeof harness.start>>['vfs'], dir: string, name: string, mimetype: string, text: string, mode?: number) => {
   await vfs.create(ADMIN_ACCESS, 'file', dir, name, { attrs: { name, mimetype }, ...(mode ? { props: { mode } } : {}) });
@@ -83,7 +85,7 @@ Deno.test({ name: 'recordings written to a speaker or a screen', sanitizeResourc
   const player = new MediaPlayer({ vfs, devices, address: () => baseUrl, wake: (device) => woken.push(device) });
   const cast = new FakeWay('cast', true);
   /** What is written to a device's `show`, and as whom. */
-  const input = (text: string, access = ADMIN_ACCESS) => [text, access] as const;
+  const input = (text: string, access: Access = ANNA) => [text, access] as const;
   const read = async (url: string) => {
     const res = await fetch(url);
     return [res.status, await res.text()];
@@ -273,10 +275,13 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
     streamPage: async (route, access) => {
       const page = { route, uid: access.uid, stopped: false };
       pages.push(page);
-      // Its two stream nodes, each started with what it is, as a reader joins it.
+      // Its two stream nodes, the writer's, each started with what it is, as a reader joins it.
       const path = `/tmp/page-${pages.length}`;
       const writers = await Promise.all(['mp4', 'ts'].map(async (format) => {
-        await vfs.create(ADMIN_ACCESS, 'stream', '/tmp', `page-${pages.length}.${format}`, { attrs: { mimetype: format === 'mp4' ? 'video/mp4' : 'video/mp2t' } });
+        await vfs.create(ADMIN_ACCESS, 'stream', '/tmp', `page-${pages.length}.${format}`, {
+          props: { uid: access.uid, gid: access.gid },
+          attrs: { mimetype: format === 'mp4' ? 'video/mp4' : 'video/mp2t' },
+        });
         const writer = await vfs.open(ADMIN_ACCESS, `${path}.${format}`, { mode: 'w' });
         assert(isStreamWriter(writer));
         await writer.writeStart(new TextEncoder().encode(`${route} as ${format}`));
@@ -289,7 +294,7 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
   const cast = new FakeWay('cast', true, ['application/x-mpegurl', 'video/mp4', 'video/quicktime', 'image/avif', 'image/png', 'image/jpeg']);
   const renderer = new FakeWay('dlna', false, ['video/mp2t', 'video/mp4', 'image/jpeg', 'image/png']);
   /** What is written to the device's `show`, and as whom. */
-  const input = (text: string) => [text, ADMIN_ACCESS] as const;
+  const input = (text: string) => [text, ANNA] as const;
   const read = async (url: string) => {
     const res = await fetch(url);
     return [res.status, await res.text()];
@@ -408,7 +413,7 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
       assertEquals([page.contentType, page.live], ['video/mp4', true]);
       assertMatch(page.url, /\/file\/tmp\/page-1\.mp4\?ticket=/);
       assertEquals(await readStart(page.url), [200, '/albums/Summer?slideshow=screen as mp4']);
-      assertEquals(pages.map(({ route, uid, stopped }) => [route, uid, stopped]), [['/albums/Summer?slideshow=screen', ADMIN_ACCESS.uid, false]]);
+      assertEquals(pages.map(({ route, uid, stopped }) => [route, uid, stopped]), [['/albums/Summer?slideshow=screen', ANNA.uid, false]]);
       await player.play('tv', [renderer], ...input('/dashboard-wall/Kitchen'));
       assertEquals(pages[0].stopped, true);
       assertEquals(await readStart(last(renderer)[0].url), [200, '/dashboard-wall/Kitchen as ts']);
@@ -444,51 +449,51 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
     await t.step(
       "a screen near the browser is given a file or HLS of known length, or a picture, with the transcript, on paths of EiN's own address, kept while they are renewed",
       async () => {
-        const boat = await player.nearby('/films/boat.mp4', ADMIN_ACCESS);
+        const boat = await player.nearby('/films/boat.mp4', ANNA);
         assertEquals([boat.media.contentType, boat.media.url.startsWith('/file/films/boat.mp4?ticket=')], ['video/mp4', true]);
         assertEquals(await read(`${baseUrl}${boat.media.url}`), [200, 'boat.mp4']);
         boat.made.release();
         assertEquals((await read(`${baseUrl}${boat.media.url}`))[0], 403);
-        const sea = await player.nearby('/films/sea.mov', ADMIN_ACCESS);
+        const sea = await player.nearby('/films/sea.mov', ANNA);
         assertEquals([sea.media.contentType, /^\/live\/[^/]+\/index\.m3u8$/.test(sea.media.url)], ['application/x-mpegurl', true]);
         sea.made.release();
-        await assertRejects(() => player.nearby('/films/old.avi', ADMIN_ACCESS), Error, 'its length is not known');
-        const photo = await player.nearby('/photos/a.jpg', ADMIN_ACCESS);
+        await assertRejects(() => player.nearby('/films/old.avi', ANNA), Error, 'its length is not known');
+        const photo = await player.nearby('/photos/a.jpg', ANNA);
         assertEquals([photo.media.contentType, photo.media.url.startsWith('/file/photos/a.jpg/thumbnails/2560x2560.avif?ticket='), photo.media.captions], [
           'image/avif',
           true,
           undefined,
         ]);
         photo.made.release();
-        await assertRejects(() => player.nearby('/photos/b.heic', ADMIN_ACCESS), Error, 'only JPEG, PNG, AVIF, WebP or GIF');
-        await assertRejects(() => player.nearby('/dashboard-wall/Kitchen', ADMIN_ACCESS), Error, 'not a recording, a video or a picture');
+        await assertRejects(() => player.nearby('/photos/b.heic', ANNA), Error, 'only JPEG, PNG, AVIF, WebP or GIF');
+        await assertRejects(() => player.nearby('/dashboard-wall/Kitchen', ANNA), Error, 'not a recording, a video or a picture');
 
         // A transcript goes with its video, with a ticket of its own that is let go of with the video's.
         await vfs.create(ADMIN_ACCESS, 'dir', '/films/boat.mp4', 'metadata', {});
         await file('/films/boat.mp4/metadata', 'transcript', { mimetype: 'text/vtt' }, 'WEBVTT\n');
-        const captioned = await player.nearby('/films/boat.mp4', ADMIN_ACCESS);
+        const captioned = await player.nearby('/films/boat.mp4', ANNA);
         assertEquals(captioned.media.captions?.startsWith('/file/films/boat.mp4/metadata/transcript?ticket='), true);
         assertEquals(await read(`${baseUrl}${captioned.media.captions}`), [200, 'WEBVTT\n']);
         captioned.made.release();
         assertEquals((await read(`${baseUrl}${captioned.media.captions}`))[0], 403);
         Object.assign(service, { video: false });
-        await assertRejects(() => player.nearby('/films/sea.mov', ADMIN_ACCESS), Error, 'H.264 made by the media service, which is not there');
+        await assertRejects(() => player.nearby('/films/sea.mov', ANNA), Error, 'H.264 made by the media service, which is not there');
         Object.assign(service, { video: true });
 
         const nearby = new NearbyFiles(player, 200);
-        const held = await nearby.start('/films/boat.mp4', ADMIN_ACCESS);
+        const held = await nearby.start('/films/boat.mp4', ANNA);
         assertEquals([held.type, held.title], ['video/mp4', 'boat.mp4']);
         assertEquals(await nearby.renew(held.id, GUEST_ACCESS), false);
         assertEquals(nearby.stop(held.id, GUEST_ACCESS), false);
         await new Promise((resolve) => setTimeout(resolve, 120));
-        assertEquals(await nearby.renew(held.id, ADMIN_ACCESS), true);
+        assertEquals(await nearby.renew(held.id, ANNA), true);
         await new Promise((resolve) => setTimeout(resolve, 120));
         assertEquals(await read(`${baseUrl}${held.url}`), [200, 'boat.mp4']);
         await new Promise((resolve) => setTimeout(resolve, 200));
-        assertEquals(await nearby.renew(held.id, ADMIN_ACCESS), false);
+        assertEquals(await nearby.renew(held.id, ANNA), false);
         assertEquals((await read(`${baseUrl}${held.url}`))[0], 403);
-        const again = await nearby.start('/films/sea.mov', ADMIN_ACCESS);
-        assertEquals(nearby.stop(again.id, ADMIN_ACCESS), true);
+        const again = await nearby.start('/films/sea.mov', ANNA);
+        assertEquals(nearby.stop(again.id, ANNA), true);
         assertEquals((await read(`${baseUrl}${again.url}`))[0], 404);
         nearby.close();
       },
@@ -500,18 +505,18 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
 
 Deno.test({ name: 'hidden media is never given to a device', sanitizeResources: false, sanitizeOps: false }, async (t) => {
   const { baseUrl, devices, vfs } = await harness.start();
-  const [ANNA, FAMILY] = [4000, 7500];
+  const FAMILY = 7500;
   /** Anna, not seeing hidden nodes, as at sign-in, and seeing them, as `hidden on` makes her. */
-  const off = { uid: ANNA, gid: ANNA, gids: [ANNA, FAMILY] };
+  const off = { ...ANNA, gids: [...ANNA.gids, FAMILY] };
   const on = { ...off, seesHidden: true };
   const file = async (dir: string, name: string, attrs: Record<string, unknown>, props: { gid: number; mode: number }) => {
-    await vfs.create(ADMIN_ACCESS, 'file', dir, name, { attrs: { name, ...attrs }, props: { uid: ANNA, ...props } });
+    await vfs.create(ADMIN_ACCESS, 'file', dir, name, { attrs: { name, ...attrs }, props: { uid: ANNA.uid, ...props } });
     const handle = await vfs.open(ADMIN_ACCESS, `${dir}/${name}`, { mode: 'w' });
     await handle.write(new TextEncoder().encode(name));
     await handle.close();
   };
   const shared = { gid: FAMILY, mode: 0o660 };
-  const hidden = { gid: ANNA, mode: 0o700 | MODE_HIDDEN };
+  const hidden = { gid: ANNA.gid, mode: 0o700 | MODE_HIDDEN };
   await vfs.create(ADMIN_ACCESS, 'dir', '/', 'trip', {});
   await file('/trip', 'beach.jpg', { mimetype: 'image/jpeg' }, shared);
   await file('/trip', 'secret.jpg', { mimetype: 'image/jpeg' }, hidden);
@@ -550,6 +555,20 @@ Deno.test({ name: 'hidden media is never given to a device', sanitizeResources: 
   };
 
   try {
+    await t.step('nothing is given to a device as the administrator, a video the media service makes included', async () => {
+      const refused = 'nothing is played or shown on a device as the administrator';
+      for (const line of ['/trip/beach.jpg', '/trip/sea.mov', '/albums/Summer?slideshow=screen']) {
+        await assertRejects(() => player.play('tv', [cast], line, ADMIN_ACCESS), Error, refused);
+      }
+      await assertRejects(() => player.nearby('/trip/sea.mov', { ...off, gids: [...off.gids, ADMIN_ACCESS.gid] }), Error, refused);
+      assertEquals(cast.loads.length, 0);
+    });
+
+    await t.step('an elevated writer gives only what the account reads without its elevation', async () => {
+      await file('/trip', 'bo.jpg', { mimetype: 'image/jpeg' }, { gid: 4001, mode: 0o060 });
+      await assertRejects(() => player.play('tv', [cast], '/trip/bo.jpg', { ...off, elevated: true }), Error, 'no such file');
+    });
+
     await t.step('a line its writer reads only because it sees hidden nodes is refused, the whole list with it', async () => {
       await assertRejects(
         () => player.play('tv', [cast], '/trip/beach.jpg\n/trip/secret.jpg', on),
@@ -566,12 +585,12 @@ Deno.test({ name: 'hidden media is never given to a device', sanitizeResources: 
       await player.play('tv', [cast], '/trip/beach.jpg\n/albums/Summer?slideshow=screen', on);
       const [beach] = cast.loads[0].items;
       assertEquals(await read(beach.url), [200, 'beach.jpg']);
-      assertEquals(pages, [{ gids: [ANNA, FAMILY] }]);
+      assertEquals(pages, [{ gids: off.gids }]);
       player.forget('tv');
     });
 
     await t.step('a writer showing things as a group gives only what the group may see, and a page streamed as it', async () => {
-      await file('/trip', 'mine.jpg', { mimetype: 'image/jpeg' }, { gid: ANNA, mode: 0o600 });
+      await file('/trip', 'mine.jpg', { mimetype: 'image/jpeg' }, { gid: ANNA.gid, mode: 0o600 });
       const family = { ...off, showAs: FAMILY };
       await assertRejects(() => player.play('tv', [cast], '/trip/mine.jpg', family), Error, 'no such file');
       await assertRejects(() => player.nearby('/trip/mine.jpg', family), Error, 'no such file');
@@ -580,7 +599,7 @@ Deno.test({ name: 'hidden media is never given to a device', sanitizeResources: 
       assertEquals(await read(beach.url), [200, 'beach.jpg']);
       // The page's stream is anna's own, which the device is given though the family could not read it.
       assert(page.url.includes('/tmp/private-page-'));
-      assertEquals(pages.at(-1), { gids: [ANNA, FAMILY], showAs: FAMILY });
+      assertEquals(pages.at(-1), { gids: off.gids, showAs: FAMILY });
       player.forget('tv');
     });
 

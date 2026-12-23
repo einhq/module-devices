@@ -15,7 +15,7 @@
 import { assert, assertEquals, assertStringIncludes } from '@std/assert';
 import type { DeviceInfo } from '@ein/api';
 import type { RestreamerStatus } from '../lib/api.ts';
-import { ADMIN_ACCESS, createTestContext } from '@ein/testing';
+import { ADMIN_ACCESS, createTestContext, PATIENCE_MS } from '@ein/testing';
 import { serveEmsFiles, startStubEms, type StubEms } from '@ems/testing';
 import { jpegSize } from '../lib/cameras/restreamer.ts';
 import { startOnvifCamera } from './onvif-camera.ts';
@@ -25,7 +25,7 @@ import { fragment, joined, mp4Header } from './mp4-boxes.ts';
 /** A JPEG's start, a 640×360 frame header and its end: all a frame needs to say its size. */
 const FRAME = new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0x68, 0x02, 0x80, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9]);
 
-const until = async <T>(what: string, read: () => Promise<T>, check: (value: T) => boolean, timeoutMs = 10_000): Promise<T> => {
+const until = async <T>(what: string, read: () => Promise<T>, check: (value: T) => boolean, timeoutMs = PATIENCE_MS): Promise<T> => {
   const end = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < end) {

@@ -8,13 +8,13 @@
 
 import { assertEquals, assertExists, assertStringIncludes } from '@std/assert';
 import type { DeviceConfigAnswer, DeviceHistory, DeviceInfo, DriverSummary } from '@ein/api';
-import { createTestContext, type ShellClient, testCommands } from '@ein/testing';
+import { createTestContext, PATIENCE_MS, type ShellClient, testCommands } from '@ein/testing';
 import type { AdoptAnswer, DevicesStatus, FoundAnswer, FoundDetail, NetworkHost } from '@devices/api';
 import { esphomeConfigs, esphomeStates, ippResponse, shellyButton, shellyColorLight, shellyGen1Plug, shellyPlug, startRenderer } from './fixtures.ts';
 import { startStubBroker } from './stub-broker.ts';
 
 /** Ask until `check` holds, or fail with what it last saw. */
-const until = async <T>(what: string, read: () => Promise<T>, check: (value: T) => boolean, timeoutMs = 10_000): Promise<T> => {
+const until = async <T>(what: string, read: () => Promise<T>, check: (value: T) => boolean, timeoutMs = PATIENCE_MS): Promise<T> => {
   const end = Date.now() + timeoutMs;
   let last: T | undefined;
   while (Date.now() < end) {
@@ -267,6 +267,10 @@ Deno.test({ name: 'devices bridge', sanitizeResources: false, sanitizeOps: false
     await t.step('an ignored host is left out until it is taken back', async () => {
       await anna.execString('devices-ignore a8032ab12345');
       assertEquals((await anna.execJson<FoundAnswer>('devices-found')).devices.length, 0);
+      // Hosts ignored at the same moment are all kept.
+      const hosts = ['d0ad08c5e701', 'd0ad08c5e702', 'd0ad08c5e703', 'd0ad08c5e704'];
+      await Promise.all(hosts.map((id) => anna.execString(`devices-ignore ${id}`)));
+      assertEquals((await anna.execString('cat /etc/devices/network-ignored')).trim().split('\n'), ['a8032ab12345', ...hosts]);
       await anna.execString('devices-ignore a8032ab12345 --undo');
       assertEquals((await anna.execJson<FoundAnswer>('devices-found')).devices.map((each) => each.id), ['a8032ab12345']);
     });

@@ -7,6 +7,7 @@ import { formatTime, shq } from '@ein/ui/lib';
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { LivePlayer, type LiveStatus } from '../cameras/LivePlayer.tsx';
+import { deviceProblem } from './problem.ts';
 
 /** How long a tap plays the camera live before the card goes back to its pictures. */
 const TAPPED_LIVE_MS = 5 * 60_000;
@@ -116,7 +117,7 @@ export default function CameraCard() {
   }, [live, wantsLive]);
 
   if (!info.data) {
-    return info.error ? <Quiet icon='video-off'>{info.error.message}</Quiet> : <Skeleton h='100%' radius={0} />;
+    return info.error ? <Quiet icon='video-off'>{deviceProblem(info.error)}</Quiet> : <Skeleton h='100%' radius={0} />;
   }
   if (!stream) return <Quiet icon='video-off'>{info.data.label} sends no picture.</Quiet>;
 

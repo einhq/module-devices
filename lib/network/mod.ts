@@ -43,12 +43,15 @@ const knownDevices = async (cmd: Command): Promise<KnownDevice[]> => {
   }));
 };
 
+/** The ids `text` lists, one a line. */
+const idsIn = (text: string): Set<string> => new Set(text.split('\n').map((line) => line.trim()).filter(Boolean));
+
 /** The ids of the hosts no one wants as devices. */
-export const readIgnored = async (cmd: Command): Promise<Set<string>> => {
+const readIgnored = async (cmd: Command): Promise<Set<string>> => {
   try {
     const handle = await cmd.sys.vfs.open(ADMIN_ACCESS, NETWORK_IGNORED, { mode: 'r' });
     try {
-      return new Set((await new Response(handle.readable).text()).split('\n').map((line) => line.trim()).filter(Boolean));
+      return idsIn(await new Response(handle.readable).text());
     } finally {
       await handle.close();
     }
@@ -57,17 +60,20 @@ export const readIgnored = async (cmd: Command): Promise<Set<string>> => {
   }
 };
 
-export const writeIgnored = async (cmd: Command, ids: Set<string>): Promise<void> => {
+/** Add `ids` to the hosts no one wants as devices, or with `undo` take them out. */
+export const changeIgnored = async (cmd: Command, ids: string[], undo = false): Promise<void> => {
   const at = NETWORK_IGNORED.lastIndexOf('/');
   const dir = NETWORK_IGNORED.slice(0, at);
   await cmd.sys.vfs.ensure(ADMIN_ACCESS, 'directory', dir.slice(0, dir.lastIndexOf('/')) || '/', dir.slice(dir.lastIndexOf('/') + 1), { props: { mode: 0o755 } });
   await cmd.sys.vfs.ensure(ADMIN_ACCESS, 'file', dir, NETWORK_IGNORED.slice(at + 1), { props: { mode: 0o644 } });
-  const handle = await cmd.sys.vfs.open(ADMIN_ACCESS, NETWORK_IGNORED, { mode: 'w' });
-  try {
-    await handle.write(new TextEncoder().encode([...ids].sort().map((id) => `${id}\n`).join('')));
-  } finally {
-    await handle.close();
-  }
+  await cmd.sys.vfs.rewrite(ADMIN_ACCESS, NETWORK_IGNORED, (text) => {
+    const ignored = idsIn(text);
+    for (const id of ids) {
+      if (undo) ignored.delete(id);
+      else ignored.add(id);
+    }
+    return [...ignored].sort().map((id) => `${id}\n`).join('');
+  });
 };
 
 /** What the running bridge heard of the network; undefined when no bridge runs in this process. */

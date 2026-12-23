@@ -6,10 +6,11 @@
 
 import { assertEquals } from '@std/assert';
 import { connectMqtt, type MqttMessage } from '../lib/mqtt.ts';
+import { PATIENCE_MS } from '@ein/testing';
 
 const url = Deno.env.get('DEVICES_TEST_MQTT_URL');
 
-const until = async (what: string, check: () => boolean, timeoutMs = 5000): Promise<void> => {
+const until = async (what: string, check: () => boolean, timeoutMs = PATIENCE_MS): Promise<void> => {
   const end = Date.now() + timeoutMs;
   while (!check()) {
     if (Date.now() > end) throw new Error(`${what}: not within ${timeoutMs} ms`);

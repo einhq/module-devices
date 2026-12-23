@@ -46,7 +46,7 @@
  */
 
 import { audioFileName, imageFileName, videoFileName } from '@ein/api';
-import { type Access, type ModuleDevices, type NodeVFS, readRenditionTable, withoutHidden, withoutShowAs } from '@ein/client';
+import { type Access, type ModuleDevices, type NodeVFS, readRenditionTable, screenAccess, withoutHidden, withoutShowAs } from '@ein/client';
 import { HlsVideo } from './hls.ts';
 
 /** How the media service is asked to stream a video: its frame, and which part in which form. */
@@ -308,15 +308,16 @@ export class MediaPlayer {
 
   /**
    * Plays or shows what the lines of `text` name on the device, in place of what it played, as
-   * `writer` not seeing hidden nodes; a line naming a hidden one is refused.
+   * `writer` not seeing hidden nodes; a line naming a hidden one is refused, and everything is as the
+   * administrator.
    */
   async play(device: string, ways: Way[], text: string, writer: Access, settings: PlaySettings = DEFAULT_SETTINGS): Promise<{ message: string }> {
     const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
     if (!lines.length) throw new Error('write the paths of what to play, one per line');
     const relative = lines.find((line) => !line.startsWith('/'));
     if (relative) throw new Error(`${relative}: write a path from /, as find /music prints it`);
+    const access = this.#screen(writer);
     await this.#refuseHidden(lines, writer);
-    const access = withoutHidden(writer);
     let asked: Promise<MediaService> | undefined;
     const service = () => asked ??= this.host?.mediaService?.() ?? Promise.resolve({ video: true, pages: true });
     const entries = await this.#entries(lines, access, settings, service);
@@ -349,12 +350,12 @@ export class MediaPlayer {
    * it, and Chrome hands a screen nothing shorter than 15 s. A recording's or video's transcript, a
    * WebVTT file, goes with it as `captions`, for a screen that draws them. Each `url` is a path on
    * EiN's own address, at whichever the browser reached EiN. Made as `writer` not seeing hidden
-   * nodes, like what is written to a device: a hidden one is refused.
+   * nodes, like what is written to a device: a hidden one is refused, and the administrator is.
    */
   async nearby(path: string, writer: Access): Promise<{ media: Media & { captions?: string }; made: Made }> {
     if (!path.startsWith('/')) throw new Error(`${path}: write a path from /`);
+    const access = this.#screen(writer);
     await this.#refuseHidden([path], writer);
-    const access = withoutHidden(writer);
     let asked: Promise<MediaService> | undefined;
     const service = () => asked ??= this.host?.mediaService?.() ?? Promise.resolve({ video: true, pages: true });
     const [entry] = await this.#entries([path], access, DEFAULT_SETTINGS, service);
@@ -391,6 +392,13 @@ export class MediaPlayer {
   /** Whether a device may still be given the node at `path` for `access`: it reads it without seeing hidden nodes. */
   async readable(path: string, access: Access): Promise<boolean> {
     return await this.host!.vfs.get(withoutHidden(access), path).then(() => true, () => false);
+  }
+
+  /** What a device is given is read with, for `writer`; throws for the administrator, as whom a device is given nothing. */
+  #screen(writer: Access): Access {
+    const access = screenAccess(writer);
+    if (!access) throw new Error('nothing is played or shown on a device as the administrator; do it as a member');
+    return access;
   }
 
   /** Throws naming the first of `lines` that `writer` reads only because it sees hidden nodes. */
