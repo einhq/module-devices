@@ -236,6 +236,7 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
   await file('/films/sea.mov/thumbnails', '1920x1080.mp4', { mimetype: 'video/mp4' }, 'the AV1 copy');
   await file('/films', 'turned.mp4', { mimetype: 'video/mp4', codec: 'h264', width: 1920, height: 1080, duration: 10, angle: 90 });
   await file('/films', 'long.mov', { mimetype: 'video/quicktime', codec: 'hevc', width: 1920, height: 1080, duration: 60 });
+  await file('/films', 'tape.avi', { mimetype: 'video/x-msvideo', codec: 'dvvideo', width: 720, height: 576, duration: 10, interlaced: true });
   await file('/films', 'old.avi', { mimetype: 'video/x-msvideo', codec: 'mpeg4', width: 640, height: 480 });
   await file('/photos', 'a.jpg', { mimetype: 'image/jpeg' });
   await vfs.create(ADMIN_ACCESS, 'dir', '/photos/a.jpg', 'thumbnails', {});
@@ -328,6 +329,9 @@ Deno.test({ name: 'videos, pictures and pages written to a screen', sanitizeReso
       assertEquals((await read(sea.url.replace('index.m3u8', '3.ts')))[0], 404);
       assertEquals(await read(turned.url.replace('index.m3u8', '0.ts')), [200, '/films/turned.mp4 0+4 mpegts']);
       assertEquals(streamed[2].request.angle, 90);
+      await player.play('tv', [cast], ...input('/films/tape.avi'));
+      await read(last(cast)[0].url.replace('index.m3u8', '0.ts'));
+      assertEquals([streamed[2].request.deinterlace, streamed.at(-1)!.request.deinterlace], [undefined, 'auto']);
 
       player.forget('tv');
       assertEquals((await read(sea.url))[0], 404);
@@ -542,9 +546,10 @@ Deno.test({ name: 'hidden media is never given to a device', sanitizeResources: 
       ),
     streamPage: async (_route, access) => {
       pages.push({ gids: access.gids, ...(access.showAs !== undefined ? { showAs: access.showAs } : {}) });
-      const path = `/tmp/private-page-${pages.length}`;
+      const name = `private-page-${crypto.randomUUID()}`;
+      const path = `/tmp/${name}`;
       const props = { uid: access.uid, gid: access.gid, mode: 0o600 };
-      await vfs.create(ADMIN_ACCESS, 'stream', '/tmp', `private-page-${pages.length}.mp4`, { props, attrs: { mimetype: 'video/mp4' } });
+      await vfs.create(ADMIN_ACCESS, 'stream', '/tmp', `${name}.mp4`, { props, attrs: { mimetype: 'video/mp4' } });
       return { path, stop: () => Promise.resolve() };
     },
   });
@@ -562,6 +567,20 @@ Deno.test({ name: 'hidden media is never given to a device', sanitizeResources: 
       }
       await assertRejects(() => player.nearby('/trip/sea.mov', { ...off, gids: [...off.gids, ADMIN_ACCESS.gid] }), Error, refused);
       assertEquals(cast.loads.length, 0);
+    });
+
+    await t.step('the administrator showing things as a group gives what the group may see', async () => {
+      await file('/trip', 'root.jpg', { mimetype: 'image/jpeg' }, { gid: ADMIN_ACCESS.gid, mode: 0o660 });
+      const family = { uid: ADMIN_ACCESS.uid, gid: ADMIN_ACCESS.gid, gids: [ADMIN_ACCESS.gid, FAMILY], showAs: FAMILY };
+      await assertRejects(() => player.play('tv', [cast], '/trip/root.jpg', family), Error, 'no such file');
+      await player.play('tv', [cast], '/trip/beach.jpg\n/albums/Summer?slideshow=screen', family);
+      const [beach, page] = cast.loads[0].items;
+      assertEquals(await read(beach.url), [200, 'beach.jpg']);
+      assert(page.url.includes('/tmp/private-page-'));
+      assertEquals(pages, [{ gids: [FAMILY], showAs: FAMILY }]);
+      player.forget('tv');
+      cast.loads.length = 0;
+      pages.length = 0;
     });
 
     await t.step('an elevated writer gives only what the account reads without its elevation', async () => {

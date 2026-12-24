@@ -55,6 +55,8 @@ export type VideoStreamRequest = {
   mirror: boolean;
   /** ffmpeg's name for its picture codec, when known. */
   codec?: string;
+  /** Set for an interlaced video, whose two half-pictures are made one. */
+  deinterlace?: 'auto';
   start?: number;
   duration?: number;
   /** On the video's clock from `start`, rather than from 0. */
@@ -272,6 +274,7 @@ type FileAttrs = {
   size?: number;
   duration?: unknown;
   codec?: unknown;
+  interlaced?: unknown;
   width?: unknown;
   height?: unknown;
   angle?: unknown;
@@ -394,10 +397,10 @@ export class MediaPlayer {
     return await this.host!.vfs.get(withoutHidden(access), path).then(() => true, () => false);
   }
 
-  /** What a device is given is read with, for `writer`; throws for the administrator, as whom a device is given nothing. */
+  /** What a device is given is read with, for `writer`; throws for the administrator, as whom a device is given nothing unless it shows things as a group. */
   #screen(writer: Access): Access {
     const access = screenAccess(writer);
-    if (!access) throw new Error('nothing is played or shown on a device as the administrator; do it as a member');
+    if (!access) throw new Error('nothing is played or shown on a device as the administrator; do it as a member, or as a group (show-as)');
     return access;
   }
 
@@ -637,7 +640,12 @@ export class MediaPlayer {
     const host = this.host!;
     const stream = host.streamVideo;
     if (!stream) return [];
-    const source = { angle: angleOf(attrs.angle), mirror: mirrored(attrs.mirror), ...(typeof attrs.codec === 'string' && attrs.codec ? { codec: attrs.codec } : {}) };
+    const source = {
+      angle: angleOf(attrs.angle),
+      mirror: mirrored(attrs.mirror),
+      ...(typeof attrs.codec === 'string' && attrs.codec ? { codec: attrs.codec } : {}),
+      ...(attrs.interlaced === true ? { deinterlace: 'auto' as const } : {}),
+    };
     const duration = Number(attrs.duration);
     const hls: Form[] = duration > 0
       ? [{
