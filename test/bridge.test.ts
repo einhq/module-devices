@@ -202,6 +202,35 @@ Deno.test({ name: 'devices bridge', sanitizeResources: false, sanitizeOps: false
       assertEquals((await admin.execJson<DeviceHistory>('device-history hall-sensor/temperature')).readings.length, before);
     });
 
+    await t.step('the service restarted while its last run still writes a reading waits for that one to end, and then hears the broker', async () => {
+      const { devices } = testCtx.harness.instance!;
+      const service = () => admin.execJson<{ status: string; restartCount?: number }>('service-status devices-bridge');
+      const temperature = async () => (await admin.execString('tail -n 1 /dev/hall-sensor/temperature')).trim();
+      const [writing, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const append = devices.append.bind(devices);
+      devices.append = async (...args) => {
+        writing.resolve();
+        await held.promise;
+        return await append(...args);
+      };
+      try {
+        broker.publish('hall-sensor/sensor/temperature/state', '23.0', { retain: true });
+        await writing.promise;
+        await admin.execString('service restart devices-bridge');
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        assertEquals([(await service()).status, (await service()).restartCount], ['running', 0]);
+      } finally {
+        devices.append = append;
+        held.resolve();
+      }
+      await until('the held reading', temperature, (text) => text.includes('23'));
+      await until('the new run connected', () => admin.execJson<DevicesStatus>('devices-status'), (status) => status.connected && broker.clients() === 1);
+      broker.publish('hall-sensor/sensor/temperature/state', '22.0', { retain: true });
+      await until('a reading the new run heard', temperature, (text) => text.includes('22'));
+      assertEquals([(await service()).status, (await service()).restartCount], ['running', 0]);
+      assertStringIncludes((await admin.exec('devices-bridge')).error ?? '', 'already running');
+    });
+
     await t.step('a member of the devices group forgets a device; the broker stops replaying it, so it stays gone', async () => {
       assertEquals((await bo.exec('device-forget hall-sensor')).success, false);
       await anna.execString('device-forget hall-sensor');

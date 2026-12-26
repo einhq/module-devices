@@ -15,7 +15,7 @@
  * It runs until stopped, connecting again whenever the broker goes away.
  */
 
-import { type Access, type AddressGate, type CmdReturn, type Command, serviceKey } from '@ein/client';
+import { type Access, type AddressGate, type CmdReturn, type Command, type ModuleDevices, runAlone, serviceKey } from '@ein/client';
 import { runBridge } from '@devices/bridge';
 import { createRestreamer } from '@devices/cameras';
 import { DeviceWriter } from '@devices/drivers';
@@ -32,17 +32,18 @@ const DEFAULT_MIN_INTERVAL_SECONDS = 10;
 const MEDIA_SERVICE_WAIT_SECONDS = 3;
 
 const devicesBridge = async (cmd: Command): CmdReturn => {
-  const url = (cmd.env.CFG_DEVICES_MQTT_URL ?? '').trim();
   const devices = cmd.sys.devices;
   if (!devices) {
     await cmd.writeError('devices-bridge: this EiN keeps no devices, so there is nothing to drive\n');
     return 1;
   }
-  if (bridgeState()) {
-    await cmd.writeError('devices-bridge: already running\n');
-    return 1;
-  }
-  const stopped = new Promise<void>((resolve) => cmd.onInterrupt(resolve));
+  return await runAlone(cmd, 'devices-bridge', (stop) => bridge(cmd, devices, stop));
+};
+
+/** Read the settings and run the bridge until `stop` aborts. */
+const bridge = async (cmd: Command, devices: ModuleDevices, stop: AbortSignal): Promise<void> => {
+  const url = (cmd.env.CFG_DEVICES_MQTT_URL ?? '').trim();
+  const stopped = new Promise<void>((resolve) => stop.addEventListener('abort', () => resolve()));
 
   const clientId = `ein-devices-${crypto.randomUUID().slice(0, 8)}`;
   const names = (cmd.env.CFG_DEVICES_SOURCES || DEFAULT_SOURCES).split(/[\s,]+/).filter(Boolean);
@@ -95,7 +96,6 @@ const devicesBridge = async (cmd: Command): CmdReturn => {
   } finally {
     gate.close();
   }
-  return 0;
 };
 
 devicesBridge.spec = {
