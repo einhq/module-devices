@@ -222,7 +222,8 @@ type HttpLogin = { origin: string; user?: string; password?: string };
 export const loginOf = (url: string, user?: string, password?: string): HttpLogin | undefined =>
   user || password ? { origin: new URL(url).origin, ...(user ? { user } : {}), ...(password ? { password } : {}) } : undefined;
 
-const base64 = (text: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+/** The `authorization` header of basic auth as `user` with `password`, in UTF-8, as browsers send it. */
+export const basicAuth = (user = '', password = ''): string => `Basic ${btoa(String.fromCharCode(...new TextEncoder().encode(`${user}:${password}`)))}`;
 
 /**
  * Asks `url` and answers its body, read no further than `MAX_BYTES`, as `login` when the address is
@@ -231,7 +232,7 @@ const base64 = (text: string): string => btoa(String.fromCharCode(...new TextEnc
 export const fetchAnswer = async (fetcher: Fetch, address: string, login?: HttpLogin): Promise<string> => {
   const url = new URL(address);
   const headers: Record<string, string> = { accept: 'application/json, text/plain;q=0.9, */*;q=0.1' };
-  if (login && url.origin === login.origin) headers.authorization = `Basic ${base64(`${login.user ?? ''}:${login.password ?? ''}`)}`;
+  if (login && url.origin === login.origin) headers.authorization = basicAuth(login.user, login.password);
   const response = await fetcher(url.href, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) {
     await response.body?.cancel();

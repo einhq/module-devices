@@ -94,8 +94,8 @@ const ticking = (reading: { ended: boolean }, tick: () => Uint8Array[], first?: 
   });
 };
 
-/** go2rtc's API as far as the driver uses it, behind the account `ein` and `password`; a camera's still picture at `/snapshot.jpg`, as anyone. */
-const stubRestreamer = (password: string) => {
+/** go2rtc's API as far as the driver uses it, behind the account `ein` and `password`; a camera's still picture at `/snapshot.jpg`, as anyone, and at `/locked.jpg`, as `camera`, its user and password in UTF-8. */
+const stubRestreamer = (password: string, camera?: string) => {
   const sources = new Map<string, string>();
   /** Each read of a source, its format and query, and whether its reader has let it go. */
   const read: { src: string; format: string; query: string; ended: boolean }[] = [];
@@ -103,6 +103,10 @@ const stubRestreamer = (password: string) => {
     const url = new URL(req.url);
     const authorized = req.headers.get('authorization') === `Basic ${btoa(`ein:${password}`)}`;
     if (url.pathname === '/snapshot.jpg') return new Response(FRAME);
+    if (url.pathname === '/locked.jpg') {
+      const login = Uint8Array.from(atob(req.headers.get('authorization')?.replace('Basic ', '') ?? ''), (char) => char.charCodeAt(0));
+      return new TextDecoder().decode(login) === camera ? new Response(FRAME) : new Response('', { status: 401 });
+    }
     if (!authorized) return new Response('', { status: 401 });
     const src = url.searchParams.get('src') ?? '';
     if (url.pathname === '/api/stream.mp4') {
@@ -157,7 +161,7 @@ Deno.test('a camera address takes its user and password, unless it carries its o
 });
 
 Deno.test({ name: 'rtsp cameras are given to the restreamer and watched through core, live only with one', sanitizeResources: false, sanitizeOps: false }, async (t) => {
-  const restreamer = stubRestreamer('streams-secret');
+  const restreamer = stubRestreamer('streams-secret', 'vård:5€–œ');
   const ems = stubEms();
   const testCtx = createTestContext({ modules: ['devices'], boot: true, env: { CFG_DEVICES_MQTT_URL: '', CFG_DEVICES_NETWORKS: '127.0.0.1, 192.0.2.0/24' } });
   await testCtx.setup();
@@ -306,6 +310,14 @@ Deno.test({ name: 'rtsp cameras are given to the restreamer and watched through 
       for (let chunk = await reader.read(64 * 1024); chunk.length > 0; chunk = await reader.read(64 * 1024)) read.push(...chunk);
       await reader.close();
       assertEquals(new Uint8Array(read), FRAME);
+    });
+
+    await t.step('a still picture is asked for with a user and password of any characters', async () => {
+      await admin.execString(
+        `device-create Shed --driver rtsp --config url=rtsp://192.0.2.13/main --config snapshot=${restreamer.url}/locked.jpg --config user=vård --config 'password=5€–œ'`,
+      );
+      const shed = await admin.execJson<DeviceInfo>('device-show shed');
+      assertEquals(shed.endpointList.find((endpoint) => endpoint.name === 'main.jpg')?.stream, { mimetype: 'image/jpeg', width: 640, height: 360 });
     });
   } finally {
     admin.close();

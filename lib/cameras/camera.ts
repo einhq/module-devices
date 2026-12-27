@@ -30,6 +30,7 @@ import { type AddressGate, ADMIN_ACCESS, type Command, type Driver, isStreamWrit
 import { DEV_PATH, devicePath } from '@ein/paths';
 import { streamPoster } from '@ems/client';
 import type { NetworkHosts } from '../network/found.ts';
+import { basicAuth } from '../network/http.ts';
 import { StreamFeed } from './feed.ts';
 import { jpegSize, type Restreamer, type StreamFormat } from './restreamer.ts';
 
@@ -365,7 +366,7 @@ export const startCameraDriver = (options: CameraOptions, kind: CameraKind): () 
     const snapshot = await kind.snapshot(device, attrs);
     if (!snapshot) throw new Error(`${device} has no still picture to give without a restreamer (CFG_DEVICES_STREAMS_URL)`);
     const response = await gate.fetch(snapshot.url, {
-      headers: snapshot.user || snapshot.password ? { authorization: `Basic ${btoa(`${snapshot.user ?? ''}:${snapshot.password ?? ''}`)}` } : {},
+      headers: snapshot.user || snapshot.password ? { authorization: basicAuth(snapshot.user, snapshot.password) } : {},
       signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS),
     });
     if (!response.ok) {

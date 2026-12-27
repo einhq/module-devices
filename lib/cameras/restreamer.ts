@@ -8,6 +8,7 @@
 
 import type { StreamInfo } from '@ein/api';
 import type { Fetch } from '../network/adopt.ts';
+import { basicAuth } from '../network/http.ts';
 
 /** What the restreamer says of a source when it is asked to connect to it. */
 type Probed = {
@@ -40,7 +41,7 @@ const TIMEOUT_MS = 12_000;
 
 export const createRestreamer = (fetcher: Fetch, base: string, password: string): Restreamer => {
   const root = base.replace(/\/+$/, '');
-  const headers = { authorization: `Basic ${btoa(`ein:${password}`)}` };
+  const headers = { authorization: basicAuth('ein', password) };
   const ask = async (method: string, path: string, query: Record<string, string>): Promise<Response> => {
     const response = await fetcher(`${root}${path}?${new URLSearchParams(query)}`, { method, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!response.ok) {
