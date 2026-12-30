@@ -55,10 +55,10 @@ export default function BrowserDisplayButton() {
 
   return (
     <>
-      <Button className='mrx-header-wide' variant='default' leftSection={<TablerIcon name='device-desktop' size={16} />} onClick={open}>
+      <Button className='mrx-header-wide' variant='light' size='sm' leftSection={<TablerIcon name='device-desktop' size={16} />} onClick={open}>
         Browser display
       </Button>
-      <ActionIcon className='mrx-header-narrow' variant='default' size='lg' aria-label='Browser display' onClick={open}>
+      <ActionIcon className='mrx-header-narrow' variant='light' size='lg' aria-label='Browser display' onClick={open}>
         <TablerIcon name='device-desktop' size={18} />
       </ActionIcon>
       <Dialog

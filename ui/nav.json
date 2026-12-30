@@ -31,10 +31,12 @@
     },
     {
       "id": "devices.found-devices",
-      "slot": "devices.header",
-      "label": "Found on the network",
+      "slot": "devices.tabs",
+      "label": "Found",
       "icon": "radar",
-      "route": "/found-devices-button",
+      "route": "/found-devices",
+      "count": "devices-found --addable",
+      "choices": "/found-devices-choices",
       "signedIn": true
     },
     {

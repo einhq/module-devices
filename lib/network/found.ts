@@ -138,5 +138,5 @@ export const foundDevices = (network: NetworkHosts, devices: KnownDevice[], igno
     };
   });
   found.sort((a, b) => Number(b.addable) - Number(a.addable) || a.label.localeCompare(b.label));
-  return { ...network.status, devices: found };
+  return { ...network.status, count: found.length, devices: found };
 };

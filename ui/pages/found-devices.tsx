@@ -1,15 +1,15 @@
-import { EmptyState, EntityDetailHeader, HeaderChoice, HeaderFilterBar, HeaderStats, ListFilterInput, PageLoader, TablerIcon } from '@ein/ui/components';
-import { usePersistedState, usePolledCommand, useUrlParam } from '@ein/ui/hooks';
-import { countOf, matchesText, shq } from '@ein/ui/lib';
+import { EmptyState, ListFilterInput, PageLoader, TablerIcon } from '@ein/ui/components';
+import { usePolledCommand, useSurface } from '@ein/ui/hooks';
+import { matchesText, shq } from '@ein/ui/lib';
 import { execCommand, notify, openDialog } from '@ein/ui/signals';
 import { Alert, Badge, Box, Button, Card, Group, PasswordInput, Popover, SimpleGrid, Stack, Text, TextInput } from '@mantine/core';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import type { AdoptAnswer, FoundAnswer, FoundDevice } from '@devices/api';
+import { useFoundScope } from '../lib/found-scope.ts';
 
-export const handle = { fullBleed: true };
-
-type Scope = 'addable' | 'new' | 'all';
+/** The tab's name in the Devices page's address: its panel's id in `ui/nav.json`. */
+const FOUND_TAB = 'devices.found-devices';
 
 /** The icon of each kind of thing on the network. */
 const ICONS: Record<string, string> = {
@@ -174,14 +174,20 @@ function FoundCard({ found, onChanged, onOpen }: { found: FoundDevice; onChanged
 }
 
 /**
- * What the network listener found on the network, as the people page's unidentified people: the
- * ones that can become a device first, each with Add where EiN can add it itself and Ignore for the
- * ones no one wants. A card opens everything the listener heard of it (`/found-devices/:id`) as a
- * dialog.
+ * What the network listener found on the network, the Devices page's Found tab (a `devices.tabs`
+ * panel): the ones that can become a device first, each with Add where EiN can add it itself and
+ * Ignore for the ones no one wants. A card opens everything the listener heard of it
+ * (`/found-devices/:id`) as a dialog. Opened as a page, it goes to the tab.
  */
 export default function FoundDevicesPage() {
-  const [search, setSearch] = useUrlParam('q');
-  const [scope, setScope] = usePersistedState<Scope>('found-devices.scope', 'addable');
+  const surface = useSurface();
+  if (surface.kind === 'page') return <Navigate to={`/devices?tab=${FOUND_TAB}`} replace />;
+  return <FoundDevices />;
+}
+
+function FoundDevices() {
+  const [search, setSearch] = useState('');
+  const [scope] = useFoundScope();
   const { data, loading, error, refetch } = usePolledCommand<FoundAnswer>('devices-found --all');
   const all = useMemo(() => data?.devices ?? [], [data]);
 
@@ -190,61 +196,41 @@ export default function FoundDevicesPage() {
       (scope === 'all' || (!each.device && !each.ignored && (scope === 'new' || each.addable))) &&
       matchesText([each.label, each.vendor, each.model, each.ip, each.mac, each.kind], search)
     ), [all, scope, search]);
-  const addable = all.filter((each) => each.addable && !each.device && !each.ignored).length;
 
   return (
-    <Box>
-      <EntityDetailHeader
-        title='Found on the network'
-        pattern='device'
-        meta={data && <HeaderStats items={[countOf(all.length, 'address', 'addresses'), `${addable} can be added`]} />}
-        flowContent
-        controls={
-          <HeaderFilterBar input={<ListFilterInput value={search} onChange={setSearch} what='found devices' />}>
-            <HeaderChoice
-              label='Show'
-              value={scope}
-              onChange={(next) => setScope(next as Scope)}
-              options={[
-                { value: 'addable', label: 'Can be added', icon: <TablerIcon name='plus' size={18} /> },
-                { value: 'new', label: 'Not a device yet', icon: <TablerIcon name='radar' size={18} /> },
-                { value: 'all', label: 'Everything', icon: <TablerIcon name='list' size={18} /> },
-              ]}
-            />
-          </HeaderFilterBar>
-        }
-      />
-      <Box px='md' py='lg'>
-        <Stack gap='lg'>
-          {error && <Alert icon={<TablerIcon name='alert-circle' size={16} />} color='red'>{error.message}</Alert>}
-          {data && !data.round && (
-            <Alert icon={<TablerIcon name='info-circle' size={16} />} color='blue'>
-              The network listener has not been heard. It runs in the devices sidecar beside the MQTT broker, which setup.sh --devices adds.
-            </Alert>
-          )}
-          {loading && !data ? <PageLoader /> : (
-            <>
-              <SimpleGrid cols={{ base: 1, xs: 2, md: 3, lg: 4 }}>
-                {shown.map((found) => (
-                  <FoundCard
-                    key={found.id}
-                    found={found}
-                    onChanged={refetch}
-                    onOpen={() => openDialog(`/found-devices/${encodeURIComponent(found.id)}`)}
-                  />
-                ))}
-              </SimpleGrid>
-              {data && shown.length === 0 && (
-                <EmptyState title={scope === 'addable' ? 'Nothing to add' : 'Nothing found'}>
-                  {scope === 'addable'
-                    ? 'Every device found that EiN can take is a device already. Show everything to see the rest of the network.'
-                    : 'What answers on the network over mDNS, SSDP and WS-Discovery shows up here within a few minutes.'}
-                </EmptyState>
-              )}
-            </>
-          )}
-        </Stack>
+    <Stack gap='lg'>
+      {error && <Alert icon={<TablerIcon name='alert-circle' size={16} />} color='red'>{error.message}</Alert>}
+      {data && !data.round && (
+        <Alert icon={<TablerIcon name='info-circle' size={16} />} color='blue'>
+          The network listener has not been heard. It runs in the devices sidecar beside the MQTT broker, which setup.sh --devices adds.
+        </Alert>
+      )}
+      <Box maw={320}>
+        <ListFilterInput value={search} onChange={setSearch} what='found devices' />
       </Box>
-    </Box>
+      {loading && !data ? <PageLoader /> : (
+        <>
+          <SimpleGrid cols={{ base: 1, xs: 2, md: 3, lg: 4 }}>
+            {shown.map((found) => (
+              <FoundCard
+                key={found.id}
+                found={found}
+                onChanged={refetch}
+                onOpen={() => openDialog(`/found-devices/${encodeURIComponent(found.id)}`)}
+              />
+            ))}
+          </SimpleGrid>
+          {data && shown.length === 0 && (
+            <EmptyState title={search ? 'No match' : scope === 'addable' ? 'Nothing to add' : 'Nothing found'}>
+              {search
+                ? `Nothing found here matches "${search}".`
+                : scope === 'addable'
+                ? 'Every device found that EiN can take is a device already. Show everything to see the rest of the network.'
+                : 'What answers on the network over mDNS, SSDP and WS-Discovery shows up here within a few minutes.'}
+            </EmptyState>
+          )}
+        </>
+      )}
+    </Stack>
   );
 }

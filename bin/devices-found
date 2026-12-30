@@ -45,10 +45,8 @@ const devicesFound = async (cmd: Command): CmdReturn => {
     await cmd.writeError('devices-found: the devices bridge is not running, so nothing is heard of the network\n');
     return 1;
   }
-  const answer: FoundAnswer = {
-    ...found,
-    devices: found.devices.filter((each) => flags.all || (!each.device && !each.ignored && (!flags.addable || each.addable))),
-  };
+  const devices = found.devices.filter((each) => flags.all || (!each.device && !each.ignored && (!flags.addable || each.addable)));
+  const answer: FoundAnswer = { ...found, count: devices.length, devices };
   if (cmd.json) {
     await cmd.writeJSON(answer satisfies FoundAnswer);
     return 0;
@@ -78,7 +76,7 @@ devicesFound.spec = {
   args: [{ name: 'id', type: 'string' as const, optional: true, description: 'one host, by its id or address: it, with all the listener heard of it' }],
   examples: ['devices-found', 'devices-found --addable', 'devices-found --all', 'devices-found 7c2ebd614055'],
   returns:
-    'FoundAnswer: round, broker, devices [{id, ip, mac, names, seen, services, kind, vendor, label, model, firmware, class, addable, adopt, connect, device, ignored}]; with an id, FoundDetail: one of those and host {ip, mac, names, seen, mdns, ssdp}',
+    'FoundAnswer: round, broker, count, devices [{id, ip, mac, names, seen, services, kind, vendor, label, model, firmware, class, addable, adopt, connect, device, ignored}]; with an id, FoundDetail: one of those and host {ip, mac, names, seen, mdns, ssdp}',
 };
 
 export default devicesFound;

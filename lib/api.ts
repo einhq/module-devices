@@ -126,6 +126,8 @@ export type FoundAnswer = {
   broker?: string;
   /** The sidecar's version, as its listener reports it. */
   version?: string;
+  /** How many `devices` holds. */
+  count: number;
   devices: FoundDevice[];
 };
 

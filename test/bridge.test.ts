@@ -288,7 +288,8 @@ Deno.test({ name: 'devices bridge', sanitizeResources: false, sanitizeOps: false
         ['a1b2c3d4e5f6', 'shelly-gen1', 'shellyplug-s-a1b2c3d4e5f6', 'shelly-gen1'],
         ['a8032ab12345', 'shelly', undefined, 'shelly'],
       ]);
-      assertEquals((await anna.execJson<FoundAnswer>('devices-found --addable')).devices.map((each) => each.id), ['a8032ab12345']);
+      const addable = await anna.execJson<FoundAnswer>('devices-found --addable');
+      assertEquals([addable.count, addable.devices.map((each) => each.id)], [1, ['a8032ab12345']]);
       await testCommands(bo).shouldFailWith('devices-found', 'devices group');
       await testCommands(anna).shouldFailWith('devices-adopt a1b2c3d4e5f6', 'device shellyplug-s-a1b2c3d4e5f6 already');
     });
